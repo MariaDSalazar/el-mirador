@@ -87,7 +87,7 @@
       <button class="btn oro" id="empezar" style="margin-top:14px">Empezar el turno ${ic('flecha')}</button></form></section>`;
   }
   async function empezar() {
-    const nom = $('#nom').textContent.trim().replace(/\s+/g, ' '), nn = norma(nom);
+    const nom = $('#nom').textContent.replace(/\s+/g, ' ').trim().slice(0, TOPE), nn = norma(nom);
     if (nn.split(' ').length < 2 || nn.length < 5) { $('#aviso').textContent = 'Escriba su nombre y su apellido.'; return; }
     const v = parseInt((await C.huella(D.sal, 'nombre', nn)).slice(0, 8), 16) % D.n;                               // la variante sale del nombre
     E = { nom, nn, v, t0: Date.now(), t1: 0, i: 0, it: [], tok: [], sal: 0, inc: 0 };
@@ -238,15 +238,33 @@
     ev.preventDefault(); if (busy) return; busy = true;
     try { if ($('#nom')) await empezar(); else if ($('#li')) await verificar(); } catch (e) { console.error(e); toast('No se pudo abrir el turno. Revise su conexión y pruebe otra vez.'); } finally { busy = false; }
   });
-  // cuadros de texto editables (el nombre): una sola línea, texto plano, hasta 60 caracteres; Enter envía
-  const editable = e => e && e.classList && e.classList.contains('campo');
-  new MutationObserver(() => $$('.campo:not([contenteditable])').forEach(c => { c.contentEditable = 'plaintext-only'; if (!c.isContentEditable) c.contentEditable = 'true'; }))
+  // cuadros de texto editables (el nombre): una sola línea, texto plano, hasta 60 caracteres; Enter envía.
+  // Mientras se escribe nunca se reescribe el contenido: hacerlo dejaba el cursor al inicio en algunos navegadores y teclados.
+  const TOPE = 60;
+  const campo = n => { const e = n && n.nodeType === 3 ? n.parentElement : n; return e && e.closest ? e.closest('.campo') : null; };
+  const elegido = c => { const s = getSelection(); return s.rangeCount && c.contains(s.getRangeAt(0).commonAncestorContainer) ? s.toString().length : 0; };
+  const alFinal = c => { const r = document.createRange(); r.selectNodeContents(c); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); };
+  const enviar = c => { const f = c.closest('form'); if (f) f.requestSubmit(); };
+  new MutationObserver(() => $$('.campo:not([contenteditable])').forEach(c => { try { c.contentEditable = 'plaintext-only'; } catch { /* sin modo de texto plano */ } if (!c.isContentEditable) c.contentEditable = 'true'; }))
     .observe(app, { childList: true, subtree: true });
-  app.addEventListener('beforeinput', ev => { if (editable(ev.target) && /^insert(Paragraph|LineBreak)$/.test(ev.inputType)) { ev.preventDefault(); const f = ev.target.closest('form'); if (f) f.requestSubmit(); } });
-  app.addEventListener('keydown', ev => { if (editable(ev.target) && ev.key === 'Enter') { ev.preventDefault(); const f = ev.target.closest('form'); if (f) f.requestSubmit(); } });
-  app.addEventListener('paste', ev => { if (!editable(ev.target)) return; ev.preventDefault(); document.execCommand('insertText', false, (ev.clipboardData.getData('text/plain') || '').replace(/\s+/g, ' ')); });
-  app.addEventListener('input', ev => { const c = ev.target; if (editable(c) && (c.textContent.length > 60 || c.children.length)) { c.textContent = c.textContent.replace(/\s+/g, ' ').slice(0, 60); const s = getSelection(); s.selectAllChildren(c); s.collapseToEnd(); } });
-  app.addEventListener('click', ev => { const l = ev.target.closest && ev.target.closest('.lbl'); if (l) { const c = l.nextElementSibling; if (editable(c)) c.focus(); } });
+  app.addEventListener('beforeinput', ev => {
+    const c = campo(ev.target); if (!c) return;
+    if (/^insert(Paragraph|LineBreak)$/.test(ev.inputType)) { ev.preventDefault(); enviar(c); return; }
+    if (ev.inputType !== 'insertText' || !ev.data) return;
+    const cabe = TOPE - (c.textContent.length - elegido(c));
+    if (ev.data.length <= cabe) return;
+    ev.preventDefault();
+    const parte = ev.data.replace(/\s+/g, ' ').slice(0, Math.max(0, cabe));
+    if (parte) queueMicrotask(() => document.execCommand('insertText', false, parte));
+  });
+  app.addEventListener('keydown', ev => { const c = campo(ev.target); if (c && ev.key === 'Enter') { ev.preventDefault(); enviar(c); } });
+  app.addEventListener('paste', ev => {
+    const c = campo(ev.target); if (!c) return; ev.preventDefault();
+    const parte = (ev.clipboardData.getData('text/plain') || '').replace(/\s+/g, ' ').slice(0, Math.max(0, TOPE - c.textContent.length + elegido(c)));
+    if (parte) document.execCommand('insertText', false, parte);
+  });
+  app.addEventListener('drop', ev => { if (campo(ev.target)) ev.preventDefault(); });
+  app.addEventListener('click', ev => { const l = ev.target.closest && ev.target.closest('.lbl'); if (l) { const c = l.nextElementSibling; if (c && c.classList.contains('campo')) { c.focus(); alFinal(c); } } });
   window.addEventListener('hashchange', () => { if (!busy) pintar(); });
 
   function pintar() {
